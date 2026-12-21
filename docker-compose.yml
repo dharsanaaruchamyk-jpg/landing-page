@@ -1,0 +1,120 @@
+services:
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-auth-service
+    ports:
+      - "${AUTH_SERVICE_PORT:-8001}:8001"
+    env_file:
+      - .env
+    environment:
+      AUTH_DATABASE_URL: ${AUTH_DATABASE_URL:-sqlite:////app/data/auth.db}
+    volumes:
+      - auth_data:/app/data
+    networks:
+      - ecommerce-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  catalog-service:
+    build:
+      context: ./catalog-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-catalog-service
+    ports:
+      - "${CATALOG_SERVICE_PORT:-8002}:8002"
+    env_file:
+      - .env
+    environment:
+      CATALOG_DATABASE_URL: ${CATALOG_DATABASE_URL:-sqlite:////app/data/catalog.db}
+      DUMMYJSON_BASE_URL: ${DUMMYJSON_BASE_URL:-https://dummyjson.com}
+      DUMMYJSON_TIMEOUT: ${DUMMYJSON_TIMEOUT:-8.0}
+      DUMMYJSON_AUTO_IMPORT: ${DUMMYJSON_AUTO_IMPORT:-true}
+      USD_TO_INR_RATE: ${USD_TO_INR_RATE:-83.50}
+    volumes:
+      - catalog_data:/app/data
+    networks:
+      - ecommerce-network
+    depends_on:
+      auth-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  order-service:
+    build:
+      context: ./order-service
+      dockerfile: Dockerfile
+    container_name: ecommerce-order-service
+    ports:
+      - "${ORDER_SERVICE_PORT:-8003}:8003"
+    env_file:
+      - .env
+    environment:
+      ORDER_DATABASE_URL: ${ORDER_DATABASE_URL:-sqlite:////app/data/orders.db}
+      CATALOG_SERVICE_URL: http://catalog-service:8002
+      AUTH_SERVICE_URL: http://auth-service:8001
+    volumes:
+      - order_data:/app/data
+    networks:
+      - ecommerce-network
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ecommerce-frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    networks:
+      - ecommerce-network
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      catalog-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+networks:
+  ecommerce-network:
+    driver: bridge
+    name: ecommerce-network
+
+volumes:
+  auth_data:
+    name: ecommerce-auth-data
+  catalog_data:
+    name: ecommerce-catalog-data
+  order_data:
+    name: ecommerce-order-data
